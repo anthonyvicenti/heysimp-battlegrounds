@@ -1,7 +1,94 @@
 "use strict";
 
-// src/connector.ts
+// node_modules/@heysimp/module-sdk/src/protocol.mjs
 var import_node_readline = require("node:readline");
+var CONNECTOR_PROTOCOL_VERSION = 1;
+var MAX_CONNECTOR_LINE_BYTES = 128 * 1024;
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function runConnector(definition, io = { input: process.stdin, output: process.stdout, exit: (code) => process.exit(code) }) {
+  let sequence = 0;
+  let stopFn = null;
+  let stopped = false;
+  function emit(payload) {
+    if (stopped || io.output.destroyed || io.output.writableEnded) return;
+    io.output.write(JSON.stringify({ protocol: CONNECTOR_PROTOCOL_VERSION, ...payload }) + "\n");
+  }
+  function shutdown(code = 0) {
+    if (stopped) return;
+    stopped = true;
+    try {
+      stopFn?.();
+    } catch {
+    }
+    stopFn = null;
+    rl.close();
+    if (typeof io.exit === "function") io.exit(code);
+  }
+  const ctx = {
+    frame(data) {
+      emit({
+        type: "frame",
+        sequence: ++sequence,
+        atMs: typeof data.atMs === "number" ? data.atMs : Date.now(),
+        facts: data.facts ?? {},
+        ...data.rows ? { rows: data.rows } : {},
+        ...data.extraContext ? { extraContext: String(data.extraContext).slice(0, 1500) } : {},
+        ...Array.isArray(data.notes) && data.notes.length ? { notes: data.notes.slice(0, 16) } : {}
+      });
+    },
+    status(message) {
+      emit({ type: "status", message: message ? String(message).slice(0, 400) : null });
+    },
+    stale(message) {
+      emit({ type: "stale", message: String(message).slice(0, 400) });
+    },
+    error(message, fatal = false) {
+      emit({ type: "error", message: String(message).slice(0, 400), fatal: Boolean(fatal) });
+      if (fatal) shutdown(1);
+    }
+  };
+  emit({
+    type: "ready",
+    name: definition.name || "HeySimp Connector",
+    version: definition.version || "1.0.0"
+  });
+  const rl = (0, import_node_readline.createInterface)({ input: io.input, crlfDelay: Infinity });
+  rl.on("line", (line) => {
+    if (!line.trim()) return;
+    let msg;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (!isRecord(msg) || typeof msg.type !== "string") return;
+    if (msg.type === "start" && !stopFn && !stopped) {
+      try {
+        const result = definition.start({
+          ...ctx,
+          runId: typeof msg.runId === "string" ? msg.runId : "run-1",
+          sourceId: typeof msg.sourceId === "string" ? msg.sourceId : "connector",
+          generation: typeof msg.generation === "number" ? msg.generation : 1,
+          config: isRecord(msg.config) ? msg.config : {}
+        });
+        stopFn = typeof result === "function" ? result : () => {
+        };
+      } catch (err) {
+        ctx.error(err instanceof Error ? err.message : String(err), true);
+      }
+    } else if (msg.type === "stop") {
+      shutdown(0);
+    }
+  });
+  rl.on("close", () => shutdown(0));
+  return { stop: () => shutdown(0) };
+}
+
+// node_modules/@heysimp/module-sdk/src/moduleValidator.mjs
+var PACK_BYTE_LIMIT = 256 * 1024;
+var REFERENCE_IDS = Object.freeze(["battlegrounds.cards", "battlegrounds.patch", "battlegrounds.trends"]);
 
 // src/catalog.ts
 var poolCards = [
@@ -4632,51 +4719,22 @@ function cardNotesForRows(rows) {
   }
   return notes;
 }
-var PROTOCOL = 1;
-function isRecord(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function emit(payload) {
-  if (process.stdout.destroyed || process.stdout.writableEnded) return;
-  process.stdout.write(JSON.stringify({ protocol: PROTOCOL, ...payload }) + "\n");
-}
-var handle;
-var stopped = false;
-function shutdown(code = 0) {
-  if (stopped) return;
-  stopped = true;
-  handle?.stop();
-  handle = void 0;
-  rl.close();
-  process.exit(code);
-}
-emit({ type: "ready", name: "Hearthstone \xB7 Game Log (Power.log)", version: "1.4.0" });
-var rl = (0, import_node_readline.createInterface)({ input: process.stdin, crlfDelay: Infinity });
-rl.on("line", (line) => {
-  if (!line.trim()) return;
-  let msg;
-  try {
-    msg = JSON.parse(line);
-  } catch {
-    return;
-  }
-  if (!isRecord(msg) || typeof msg.type !== "string") return;
-  if (msg.type === "start" && !handle && !stopped) {
-    const config = isRecord(msg.config) ? msg.config : {};
+runConnector({
+  name: "Hearthstone \xB7 Game Log (Power.log)",
+  version: "1.5.0",
+  start(ctx) {
+    const config = ctx.config;
     const logsDir = typeof config.logsDir === "string" ? config.logsDir : void 0;
     const configPath = typeof config.configPath === "string" ? config.configPath : void 0;
     const clientConfigPath = typeof config.clientConfigPath === "string" ? config.clientConfigPath : void 0;
     const pollMs = typeof config.pollMs === "number" && config.pollMs >= 20 ? config.pollMs : void 0;
     const debounceMs = typeof config.debounceMs === "number" && config.debounceMs >= 20 ? config.debounceMs : void 0;
     const maxInitialAgeMs = typeof config.maxInitialAgeMs === "number" && config.maxInitialAgeMs >= 0 ? config.maxInitialAgeMs : void 0;
-    const runId = typeof msg.runId === "string" ? msg.runId : "run-1";
-    const sourceId = typeof msg.sourceId === "string" ? msg.sourceId : "powerlog";
-    const generation = typeof msg.generation === "number" ? msg.generation : 1;
-    let sequence = 0;
-    handle = watchPowerLog({
-      runId,
-      sourceId,
-      generation,
+    let active = true;
+    const handle = watchPowerLog({
+      runId: ctx.runId,
+      sourceId: ctx.sourceId,
+      generation: ctx.generation,
       logsDir,
       configPath,
       clientConfigPath,
@@ -4684,28 +4742,28 @@ rl.on("line", (line) => {
       debounceMs,
       maxInitialAgeMs,
       now: () => Date.now(),
-      allowed: () => !stopped,
+      allowed: () => active,
       deliver(candidate, extraContext) {
         const notes = candidate.rows ? cardNotesForRows(candidate.rows) : [];
-        emit({
-          type: "frame",
-          sequence: ++sequence,
+        const rows = candidate.rows ? Object.fromEntries(Object.entries(candidate.rows).map(([k, v]) => [k, [...v]])) : void 0;
+        ctx.frame({
           atMs: candidate.atMs,
-          facts: candidate.facts,
-          ...candidate.rows ? { rows: candidate.rows } : {},
+          facts: { ...candidate.facts },
+          ...rows ? { rows } : {},
           ...extraContext ? { extraContext } : {},
           ...notes.length ? { notes } : {}
         });
       },
       stale(message) {
-        emit({ type: "stale", message });
+        ctx.stale(message);
       },
       status(message) {
-        emit({ type: "status", message: message ?? null });
+        ctx.status(message ?? null);
       }
     });
-  } else if (msg.type === "stop") {
-    shutdown(0);
+    return () => {
+      active = false;
+      handle.stop();
+    };
   }
 });
-rl.on("close", () => shutdown(0));

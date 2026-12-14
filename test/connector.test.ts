@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { test } from 'node:test'
+import { checkLiveFrame, packModule, replayModule, validateModule } from '@heysimp/module-sdk'
 import { BattlegroundsPowerLogParser } from '../src/powerLog.ts'
 import { findLatestPowerLog } from '../src/powerLogWatcher.ts'
 
@@ -115,4 +116,23 @@ test('bundled battlegrounds-connector.cjs streams Connector Protocol v1 frames o
   assert.equal((frame.facts as Record<string, unknown>).gold, 4)
   assert.match(String(frame.extraContext ?? ''), /Shudderwock/)
   assert.match(readFileSync(join(dir, 'client.config'), 'utf8'), /FileSizeLimit\.Int=-1/)
+
+  const validated = validateModule(readFileSync('module.json'))
+  const warnings = checkLiveFrame(validated.document, {
+    facts: frame.facts as Record<string, number | boolean | string | null>,
+    rows: frame.rows as Record<string, (string | null)[]>,
+  })
+  assert.deepEqual(warnings, [])
+})
+
+test('module.json passes host-parity SDK validation, scripted replays, and matches dist/battlegrounds.heymod', () => {
+  const raw = readFileSync('module.json')
+  const validated = validateModule(raw)
+  const trace = replayModule(validated)
+  assert.ok(trace.length > 0)
+  for (const step of trace) {
+    assert.equal(step.ok, true, `examples[${step.example}].steps[${step.step}]: ${step.reason}`)
+  }
+  const packed = packModule(raw)
+  assert.deepEqual(readFileSync('dist/battlegrounds.heymod'), packed.bytes)
 })
