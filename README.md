@@ -4,7 +4,7 @@ Standalone **HeySimp** activity module for **Hearthstone Battlegrounds** (`examp
 
 Ships two artifacts on every release:
 1. **`dist/battlegrounds.heymod`** — declarative v2 module manifest (facts, rows, rules, coaching prompt context, and scripted replays).
-2. **`dist/battlegrounds-connector.cjs`** — zero-dependency read-only Hearthstone `Power.log` connector speaking the [HeySimp Connector Protocol v1](https://github.com/anthonyvicenti/heysimp-module-sdk/blob/main/CONNECTOR_PROTOCOL.md) over stdio JSON-lines (automatically configures `log.config` and lifts the 10 MB `FileSizeLimit.Int=-1` cap in `client.config`, zero memory reading, zero game inputs).
+2. **`dist/battlegrounds-connector.cjs`** — zero-dependency read-only Hearthstone `Power.log` connector speaking the [HeySimp Connector Protocol v1](https://github.com/anthonyvicenti/heysimp-module-sdk/blob/main/CONNECTOR_PROTOCOL.md) over stdio JSON-lines (strictly read-only by default — never modifies Hearthstone files unless you explicitly enable Power.log configuration in HeySimp Desktop; zero memory reading, zero game inputs).
 
 ## Install in HeySimp
 

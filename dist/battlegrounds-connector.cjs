@@ -4510,11 +4510,12 @@ function watchPowerLog(options) {
   let lastStatus;
   let emitTimer;
   let pollTimer;
-  const configResult = ensureHearthstoneLogConfig(options.configPath ?? hearthstoneLogConfigPath());
+  const autoConfigure = options.autoConfigure === true;
+  const resolvedConfigPath = options.configPath ?? hearthstoneLogConfigPath();
   let resolvedLogsDir = options.logsDir ?? findHearthstoneLogsDir();
-  const clientConfigResult = ensureHearthstoneClientConfig(
-    options.clientConfigPath ?? hearthstoneClientConfigPath(resolvedLogsDir)
-  );
+  const resolvedClientConfigPath = options.clientConfigPath ?? hearthstoneClientConfigPath(resolvedLogsDir);
+  const configResult = autoConfigure ? ensureHearthstoneLogConfig(resolvedConfigPath) : { path: resolvedConfigPath, enabled: false, changed: false };
+  const clientConfigResult = autoConfigure ? ensureHearthstoneClientConfig(resolvedClientConfigPath) : { path: resolvedClientConfigPath, enabled: false, changed: false };
   function truncatedMessage() {
     return clientConfigResult.enabled ? "Hearthstone Power.log hit its 10 MB limit and stopped updating. HeySimp removed the limit in client.config \u2014 restart Hearthstone once to resume live updates." : "Hearthstone Power.log hit its 10 MB limit and stopped updating. Restart Hearthstone, add [Log] FileSizeLimit.Int=-1 to Hearthstone\\client.config, or switch to Watch window.";
   }
@@ -4721,7 +4722,7 @@ function cardNotesForRows(rows) {
 }
 runConnector({
   name: "Hearthstone \xB7 Game Log (Power.log)",
-  version: "1.5.0",
+  version: "1.5.1",
   start(ctx) {
     const config = ctx.config;
     const logsDir = typeof config.logsDir === "string" ? config.logsDir : void 0;
@@ -4730,6 +4731,7 @@ runConnector({
     const pollMs = typeof config.pollMs === "number" && config.pollMs >= 20 ? config.pollMs : void 0;
     const debounceMs = typeof config.debounceMs === "number" && config.debounceMs >= 20 ? config.debounceMs : void 0;
     const maxInitialAgeMs = typeof config.maxInitialAgeMs === "number" && config.maxInitialAgeMs >= 0 ? config.maxInitialAgeMs : void 0;
+    const autoConfigure = config.autoConfigure === true;
     let active = true;
     const handle = watchPowerLog({
       runId: ctx.runId,
@@ -4738,6 +4740,7 @@ runConnector({
       logsDir,
       configPath,
       clientConfigPath,
+      autoConfigure,
       pollMs,
       debounceMs,
       maxInitialAgeMs,

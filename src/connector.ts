@@ -23,7 +23,7 @@ function cardNotesForRows(rows: Rows): string[] {
 
 runConnector({
   name: 'Hearthstone · Game Log (Power.log)',
-  version: '1.5.0',
+  version: '1.5.1',
   start(ctx) {
     const config = ctx.config
     const logsDir = typeof config.logsDir === 'string' ? config.logsDir : undefined
@@ -32,6 +32,7 @@ runConnector({
     const pollMs = typeof config.pollMs === 'number' && config.pollMs >= 20 ? config.pollMs : undefined
     const debounceMs = typeof config.debounceMs === 'number' && config.debounceMs >= 20 ? config.debounceMs : undefined
     const maxInitialAgeMs = typeof config.maxInitialAgeMs === 'number' && config.maxInitialAgeMs >= 0 ? config.maxInitialAgeMs : undefined
+    const autoConfigure = config.autoConfigure === true
     let active = true
 
     const handle = watchPowerLog({
@@ -41,6 +42,7 @@ runConnector({
       logsDir,
       configPath,
       clientConfigPath,
+      autoConfigure,
       pollMs,
       debounceMs,
       maxInitialAgeMs,

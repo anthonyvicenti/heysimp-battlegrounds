@@ -269,6 +269,8 @@ export interface PowerLogWatchOptions {
   logsDir?: string
   configPath?: string
   clientConfigPath?: string
+  /** When false, never modify Hearthstone's log.config or client.config automatically. */
+  autoConfigure?: boolean
   pollMs?: number
   debounceMs?: number
   /** Ignore initial backfill when the newest Power.log has not been written in this long (default 10 min; 0 disables). */
@@ -345,11 +347,16 @@ export function watchPowerLog(options: PowerLogWatchOptions) {
   let emitTimer: ReturnType<typeof setTimeout> | undefined
   let pollTimer: ReturnType<typeof setInterval> | undefined
 
-  const configResult = ensureHearthstoneLogConfig(options.configPath ?? hearthstoneLogConfigPath())
+  const autoConfigure = options.autoConfigure === true
+  const resolvedConfigPath = options.configPath ?? hearthstoneLogConfigPath()
   let resolvedLogsDir = options.logsDir ?? findHearthstoneLogsDir()
-  const clientConfigResult = ensureHearthstoneClientConfig(
-    options.clientConfigPath ?? hearthstoneClientConfigPath(resolvedLogsDir),
-  )
+  const resolvedClientConfigPath = options.clientConfigPath ?? hearthstoneClientConfigPath(resolvedLogsDir)
+  const configResult = autoConfigure
+    ? ensureHearthstoneLogConfig(resolvedConfigPath)
+    : { path: resolvedConfigPath, enabled: false, changed: false }
+  const clientConfigResult = autoConfigure
+    ? ensureHearthstoneClientConfig(resolvedClientConfigPath)
+    : { path: resolvedClientConfigPath, enabled: false, changed: false }
 
   function truncatedMessage(): string {
     return clientConfigResult.enabled

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -115,7 +115,9 @@ test('bundled battlegrounds-connector.cjs streams Connector Protocol v1 frames o
   assert.equal((frame.facts as Record<string, unknown>).turn, 2)
   assert.equal((frame.facts as Record<string, unknown>).gold, 4)
   assert.match(String(frame.extraContext ?? ''), /Shudderwock/)
-  assert.match(readFileSync(join(dir, 'client.config'), 'utf8'), /FileSizeLimit\.Int=-1/)
+  // Default connector start is strictly read-only: never edits log.config or client.config without opt-in.
+  assert.equal(existsSync(join(dir, 'log.config')), false)
+  assert.equal(existsSync(join(dir, 'client.config')), false)
 
   const validated = validateModule(readFileSync('module.json'))
   const warnings = checkLiveFrame(validated.document, {
@@ -123,6 +125,56 @@ test('bundled battlegrounds-connector.cjs streams Connector Protocol v1 frames o
     rows: frame.rows as Record<string, (string | null)[]>,
   })
   assert.deepEqual(warnings, [])
+})
+
+test('bundled battlegrounds-connector.cjs updates Hearthstone configs only when autoConfigure is explicitly true', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'bg-connector-optin-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const logsDir = join(dir, 'Logs')
+  const sessionDir = join(logsDir, 'Hearthstone_2026_12_14_00_05_00')
+  mkdirSync(sessionDir, { recursive: true })
+  writeFileSync(join(dir, 'Hearthstone.exe'), '', 'utf8')
+  writeFileSync(join(sessionDir, 'Power.log'), SAMPLE_BG_LOG + '\n', 'utf8')
+
+  const child = spawn(process.execPath, [resolve('dist/battlegrounds-connector.cjs')], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  t.after(() => { try { child.kill() } catch {} })
+
+  const rl = createInterface({ input: child.stdout })
+  const gotFrame = new Promise<void>((resolveFrame, rejectFrame) => {
+    const timer = setTimeout(() => rejectFrame(new Error('Timed out waiting for opt-in connector frame')), 5000)
+    rl.on('line', (line) => {
+      const msg = JSON.parse(line) as Record<string, unknown>
+      if (msg.type === 'frame') {
+        clearTimeout(timer)
+        resolveFrame()
+      }
+    })
+  })
+
+  child.stdin.write(JSON.stringify({
+    protocol: 1,
+    type: 'start',
+    runId: 'e2e-optin',
+    sourceId: 'powerlog',
+    generation: 1,
+    config: {
+      logsDir,
+      configPath: join(dir, 'log.config'),
+      clientConfigPath: join(dir, 'client.config'),
+      autoConfigure: true,
+      pollMs: 25,
+      debounceMs: 25,
+    },
+  }) + '\n')
+
+  await gotFrame
+  child.stdin.write(JSON.stringify({ protocol: 1, type: 'stop' }) + '\n')
+  await new Promise<void>((res) => child.once('exit', () => res()))
+
+  assert.match(readFileSync(join(dir, 'log.config'), 'utf8'), /FilePrinting=true/)
+  assert.match(readFileSync(join(dir, 'client.config'), 'utf8'), /FileSizeLimit\.Int=-1/)
 })
 
 test('module.json passes host-parity SDK validation, scripted replays, and matches dist/battlegrounds.heymod', () => {

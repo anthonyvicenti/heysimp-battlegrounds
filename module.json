@@ -3,7 +3,7 @@
   "version": 2,
   "publisherId": "example.studio",
   "moduleId": "battlegrounds",
-  "edition": "1.5.0",
+  "edition": "1.5.1",
   "hostVersions": [
     2
   ],
