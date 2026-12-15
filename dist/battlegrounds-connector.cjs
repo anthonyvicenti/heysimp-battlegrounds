@@ -9,6 +9,7 @@ function isRecord(value) {
 }
 function runConnector(definition, io = { input: process.stdin, output: process.stdout, exit: (code) => process.exit(code) }) {
   let sequence = 0;
+  let started = false;
   let stopFn = null;
   let stopped = false;
   function emit(payload) {
@@ -64,7 +65,8 @@ function runConnector(definition, io = { input: process.stdin, output: process.s
       return;
     }
     if (!isRecord(msg) || typeof msg.type !== "string") return;
-    if (msg.type === "start" && !stopFn && !stopped) {
+    if (msg.type === "start" && !started && !stopped) {
+      started = true;
       try {
         const result = definition.start({
           ...ctx,
@@ -73,8 +75,27 @@ function runConnector(definition, io = { input: process.stdin, output: process.s
           generation: typeof msg.generation === "number" ? msg.generation : 1,
           config: isRecord(msg.config) ? msg.config : {}
         });
-        stopFn = typeof result === "function" ? result : () => {
-        };
+        if (result && typeof result.then === "function") {
+          result.then(
+            (cleanup) => {
+              if (stopped) {
+                try {
+                  if (typeof cleanup === "function") cleanup();
+                } catch {
+                }
+                return;
+              }
+              stopFn = typeof cleanup === "function" ? cleanup : () => {
+              };
+            },
+            (err) => {
+              ctx.error(err instanceof Error ? err.message : String(err), true);
+            }
+          );
+        } else {
+          stopFn = typeof result === "function" ? result : () => {
+          };
+        }
       } catch (err) {
         ctx.error(err instanceof Error ? err.message : String(err), true);
       }
@@ -88,7 +109,6 @@ function runConnector(definition, io = { input: process.stdin, output: process.s
 
 // node_modules/@heysimp/module-sdk/src/moduleValidator.mjs
 var PACK_BYTE_LIMIT = 256 * 1024;
-var REFERENCE_IDS = Object.freeze(["battlegrounds.cards", "battlegrounds.patch", "battlegrounds.trends"]);
 
 // src/catalog.ts
 var poolCards = [
@@ -4722,7 +4742,7 @@ function cardNotesForRows(rows) {
 }
 runConnector({
   name: "Hearthstone \xB7 Game Log (Power.log)",
-  version: "1.5.1",
+  version: "2.0.0",
   start(ctx) {
     const config = ctx.config;
     const logsDir = typeof config.logsDir === "string" ? config.logsDir : void 0;

@@ -23,7 +23,7 @@ function cardNotesForRows(rows: Rows): string[] {
 
 runConnector({
   name: 'Hearthstone · Game Log (Power.log)',
-  version: '1.5.1',
+  version: '2.0.0',
   start(ctx) {
     const config = ctx.config
     const logsDir = typeof config.logsDir === 'string' ? config.logsDir : undefined

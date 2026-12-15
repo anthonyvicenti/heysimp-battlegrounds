@@ -1,18 +1,19 @@
 {
   "format": "heysimp.module",
   "version": 2,
-  "publisherId": "example.studio",
+  "publisherId": "heysimp.official",
   "moduleId": "battlegrounds",
-  "edition": "1.5.1",
+  "edition": "2.0.0",
   "hostVersions": [
     2
   ],
+  "minAppVersion": "0.5.26",
   "capabilities": [
     "activity"
   ],
   "remix": "with-credit",
   "title": "Battlegrounds · One more round",
-  "summary": "Read a solo Hearthstone Battlegrounds board. Compare combat, see card effects, choose a reward or plan a Tavern turn. Includes three scripted replays.",
+  "summary": "Solo Hearthstone Battlegrounds coach. Automatically calls out Recruit turns, Discover choices, combat matchups, Turn 2 curve, Tier 5 spikes, low HP, Top 4, final-two finishes, and match wrap-ups — with scripted offline captions or live AI advice when you ask.",
   "recipe": {
     "reader": {
       "kind": "visual",
@@ -30,6 +31,15 @@
         ],
         "hint": "Open Hearthstone in windowed or borderless mode so HeySimp can see the board."
       },
+      "settings": [
+        {
+          "id": "autoConfigure",
+          "type": "boolean",
+          "label": "Configure Hearthstone log files automatically",
+          "description": "Opt-in: adds [Power] logging to log.config and sets FileSizeLimit.Int=-1 in client.config (restart Hearthstone once). Off by default.",
+          "default": false
+        }
+      ],
       "fields": {
         "phase": {
           "type": "choice",
@@ -135,13 +145,161 @@
       ]
     },
     "context": "Solo Battlegrounds. The lower warband is ours. In combat compare both sides, including attack, health and visible effects. Explain how each side works separately. During a choice, rank the actual options against our build. In Recruit use available gold, actual upgrade cost, board space, health and visible opponent tiers. Standard BG curve: on Tier 1 with 4 gold and 4-gold upgrade cost (Turn 2) and a minion on board, default to upgrading to Tavern Tier 2 unless there is an exceptional hero power, triple, or economy reason not to. On 5 gold buy plus spell or sell; 6 gold buy two; 7 gold look for Tier 3 plus buy when healthy. Avoid early rolls; prioritize scaling engines, economy, and pairs. The clock shows seconds left at capture. Keep late moves short. A missing opponent tier is unknown. Never treat leaderboard rank as tier. Strength is a recent combat estimate, never a guess from health. Use the matching card version when known. Do not invent odds, actions or patch trends.",
-    "feedback": "Lead with one specific recommendation or the favored side. Give the concrete reason. Explain a card or a combo when asked. Keep uncertain slots and separate earlier observations. In scripted replays celebrate a close finish once.",
+    "feedback": "Lead with one specific recommendation or the favored side. Give the concrete reason. Automatic callouts fire on Recruit turns, Discover choices, combat matchups, key curve/tier spikes, low health, Top 4, final two, and match end; ask anytime for deeper shop lines or card combos. Without an external adviser, offline mode delivers scripted captions for each milestone.",
     "references": [
       "battlegrounds.cards",
       "battlegrounds.patch",
       "battlegrounds.trends"
     ],
+    "proactive": "rules",
+    "sessionMinutes": 120,
     "rules": [
+      {
+        "id": "recruit-turn-start",
+        "all": [
+          {
+            "field": "phase",
+            "op": "eq",
+            "value": "recruit"
+          },
+          {
+            "field": "turn",
+            "op": "changed"
+          }
+        ],
+        "frequency": "perOccurrence",
+        "cooldownMs": 4000,
+        "ttlMs": 12000,
+        "sampleLine": "New Recruit turn — let's plan our gold and Tavern play."
+      },
+      {
+        "id": "discover-choice",
+        "all": [
+          {
+            "field": "phase",
+            "op": "changed"
+          },
+          {
+            "field": "phase",
+            "op": "eq",
+            "value": "choice"
+          }
+        ],
+        "frequency": "perOccurrence",
+        "cooldownMs": 3000,
+        "ttlMs": 10000,
+        "sampleLine": "Choice is up — let's compare these options against our board."
+      },
+      {
+        "id": "combat-matchup",
+        "all": [
+          {
+            "field": "phase",
+            "op": "changed"
+          },
+          {
+            "field": "phase",
+            "op": "eq",
+            "value": "combat"
+          }
+        ],
+        "frequency": "perOccurrence",
+        "cooldownMs": 4000,
+        "ttlMs": 8000,
+        "sampleLine": "Combat started — let's see how our warband lines up."
+      },
+      {
+        "id": "turn-two-upgrade",
+        "all": [
+          {
+            "field": "phase",
+            "op": "eq",
+            "value": "recruit"
+          },
+          {
+            "field": "turn",
+            "op": "eq",
+            "value": 2
+          },
+          {
+            "field": "tier",
+            "op": "eq",
+            "value": 1
+          },
+          {
+            "field": "gold",
+            "op": "gte",
+            "value": 4
+          },
+          {
+            "field": "levelCost",
+            "op": "lte",
+            "value": 4
+          }
+        ],
+        "frequency": "oncePerRun",
+        "ttlMs": 12000,
+        "sampleLine": "Turn 2 on 4 gold — standard curve is upgrading to Tavern Tier 2."
+      },
+      {
+        "id": "high-tier-spike",
+        "all": [
+          {
+            "field": "phase",
+            "op": "eq",
+            "value": "recruit"
+          },
+          {
+            "field": "tier",
+            "op": "crossAbove",
+            "value": 4
+          }
+        ],
+        "frequency": "oncePerRun",
+        "ttlMs": 8000,
+        "sampleLine": "Tavern Tier 5! Time to hunt for our endgame win condition."
+      },
+      {
+        "id": "low-health-danger",
+        "all": [
+          {
+            "field": "phase",
+            "op": "eq",
+            "value": "recruit"
+          },
+          {
+            "field": "hp",
+            "op": "crossBelow",
+            "value": 15
+          }
+        ],
+        "frequency": "oncePerRun",
+        "ttlMs": 8000,
+        "sampleLine": "Health just dipped below 15 — time to stabilize the board!"
+      },
+      {
+        "id": "top-four-secured",
+        "all": [
+          {
+            "field": "phase",
+            "op": "neq",
+            "value": "end"
+          },
+          {
+            "field": "players",
+            "op": "crossBelow",
+            "value": 5
+          },
+          {
+            "field": "hp",
+            "op": "gt",
+            "value": 0
+          }
+        ],
+        "frequency": "oncePerRun",
+        "ttlMs": 8000,
+        "sampleLine": "Top four locked in — positive rating secured!"
+      },
       {
         "id": "final-two",
         "all": [
@@ -157,8 +315,25 @@
           }
         ],
         "frequency": "oncePerRun",
-        "ttlMs": 5000,
+        "ttlMs": 8000,
         "sampleLine": "You made the final two on one health!"
+      },
+      {
+        "id": "match-finished",
+        "all": [
+          {
+            "field": "phase",
+            "op": "changed"
+          },
+          {
+            "field": "phase",
+            "op": "eq",
+            "value": "end"
+          }
+        ],
+        "frequency": "oncePerRun",
+        "ttlMs": 10000,
+        "sampleLine": "Match wrapped up — nice run! Ask if you want to review a key turn."
       }
     ]
   },
@@ -196,7 +371,9 @@
               "Elm"
             ]
           },
-          "expect": []
+          "expect": [
+            "combat-matchup"
+          ]
         },
         {
           "atMs": 2000,
@@ -356,7 +533,9 @@
             ],
             "hand": []
           },
-          "expect": []
+          "expect": [
+            "top-four-secured"
+          ]
         },
         {
           "atMs": 2200,
@@ -391,6 +570,173 @@
             ]
           },
           "expect": []
+        }
+      ]
+    },
+    {
+      "name": "Stabilize below 15 health",
+      "steps": [
+        {
+          "atMs": 0,
+          "facts": {
+            "phase": "recruit",
+            "players": 6,
+            "hp": 22,
+            "armor": 0
+          },
+          "expect": []
+        },
+        {
+          "atMs": 1000,
+          "facts": {
+            "phase": "recruit",
+            "players": 6,
+            "hp": 11,
+            "armor": 0
+          },
+          "expect": [
+            "low-health-danger"
+          ]
+        },
+        {
+          "atMs": 2000,
+          "facts": {
+            "phase": "recruit",
+            "players": 6,
+            "hp": 9,
+            "armor": 0
+          },
+          "expect": []
+        }
+      ]
+    },
+    {
+      "name": "Full coaching flow across curve, discover, tier 5, and finish",
+      "steps": [
+        {
+          "atMs": 0,
+          "facts": {
+            "phase": "recruit",
+            "turn": 1,
+            "tier": 1,
+            "gold": 3,
+            "levelCost": 5,
+            "hp": 30,
+            "players": 8
+          },
+          "expect": []
+        },
+        {
+          "atMs": 5000,
+          "facts": {
+            "phase": "combat",
+            "turn": 1,
+            "tier": 1,
+            "gold": 0,
+            "levelCost": 5,
+            "hp": 30,
+            "players": 8
+          },
+          "expect": [
+            "combat-matchup"
+          ]
+        },
+        {
+          "atMs": 10000,
+          "facts": {
+            "phase": "recruit",
+            "turn": 2,
+            "tier": 1,
+            "gold": 4,
+            "levelCost": 4,
+            "hp": 30,
+            "players": 8
+          },
+          "expect": [
+            "recruit-turn-start",
+            "turn-two-upgrade"
+          ]
+        },
+        {
+          "atMs": 11000,
+          "facts": {
+            "phase": "recruit",
+            "turn": 2,
+            "tier": 2,
+            "gold": 0,
+            "levelCost": 7,
+            "hp": 30,
+            "players": 8
+          },
+          "expect": []
+        },
+        {
+          "atMs": 20000,
+          "facts": {
+            "phase": "choice",
+            "turn": 5,
+            "tier": 4,
+            "gold": 7,
+            "levelCost": 9,
+            "hp": 24,
+            "players": 7
+          },
+          "rows": {
+            "choices": [
+              "Brann Bronzebeard",
+              "Titus Rivendare",
+              "Drakkari Enchanter"
+            ]
+          },
+          "expect": [
+            "discover-choice"
+          ]
+        },
+        {
+          "atMs": 26000,
+          "facts": {
+            "phase": "recruit",
+            "turn": 6,
+            "tier": 5,
+            "gold": 2,
+            "levelCost": 10,
+            "hp": 24,
+            "players": 6
+          },
+          "expect": [
+            "recruit-turn-start",
+            "high-tier-spike"
+          ]
+        },
+        {
+          "atMs": 32000,
+          "facts": {
+            "phase": "recruit",
+            "turn": 9,
+            "tier": 5,
+            "gold": 10,
+            "levelCost": 10,
+            "hp": 20,
+            "players": 4
+          },
+          "expect": [
+            "recruit-turn-start",
+            "top-four-secured"
+          ]
+        },
+        {
+          "atMs": 38000,
+          "facts": {
+            "phase": "end",
+            "turn": 12,
+            "tier": 5,
+            "gold": 0,
+            "hp": 18,
+            "players": 1
+          },
+          "expect": [
+            "match-finished"
+          ]
         }
       ]
     }

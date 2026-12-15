@@ -1,6 +1,6 @@
 # HeySimp Battlegrounds Module (`heysimp-battlegrounds`)
 
-Standalone **HeySimp** activity module for **Hearthstone Battlegrounds** (`example.studio.battlegrounds`).
+Standalone **HeySimp** activity module for **Hearthstone Battlegrounds** (`heysimp.official.battlegrounds`).
 
 Ships two artifacts on every release:
 1. **`dist/battlegrounds.heymod`** — declarative v2 module manifest (facts, rows, rules, coaching prompt context, and scripted replays).
