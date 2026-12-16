@@ -1,32 +1,13 @@
 import { runConnector } from '@heysimp/module-sdk'
-import { cardSet, lookupCard } from './cards.ts'
-import type { Rows } from './contracts.ts'
+import { cardNotesForRows } from './notes.ts'
 import { watchPowerLog } from './powerLogWatcher.ts'
-
-function cardNotesForRows(rows: Rows): string[] {
-  const version = cardSet(rows)
-  const seen = new Set<string>()
-  const notes: string[] = []
-  for (const key of ['choices', 'shop', 'warband', 'hand', 'opponent']) {
-    for (const slot of rows[key] ?? []) {
-      if (!slot) continue
-      const name = slot.replace(/^Golden\s+/i, '').replace(/\s+\d+\/\d+.*$/, '').replace(/\s*\[[^\]]*\]$/, '').trim()
-      if (!name || seen.has(name)) continue
-      seen.add(name)
-      const card = lookupCard(name, version)
-      if (card?.effect) notes.push(`${card.name}: ${card.effect}`)
-      if (notes.length >= 12) return notes
-    }
-  }
-  return notes
-}
 
 runConnector({
   name: 'Hearthstone · Game Log (Power.log)',
-  version: '2.0.0',
+  version: '2.1.0',
   start(ctx) {
     const config = ctx.config
-    const logsDir = typeof config.logsDir === 'string' ? config.logsDir : undefined
+    const logsDir = typeof config.logsDir === 'string' && config.logsDir.trim() ? config.logsDir.trim() : undefined
     const configPath = typeof config.configPath === 'string' ? config.configPath : undefined
     const clientConfigPath = typeof config.clientConfigPath === 'string' ? config.clientConfigPath : undefined
     const pollMs = typeof config.pollMs === 'number' && config.pollMs >= 20 ? config.pollMs : undefined

@@ -33,6 +33,30 @@ export function hearthstoneLogConfigPath(platform: NodeJS.Platform = process.pla
   return undefined
 }
 
+/** Read-only check whether Hearthstone's log.config enables `[Power]` with FilePrinting & Verbose. */
+export function isHearthstonePowerLogEnabled(configPath = hearthstoneLogConfigPath()): boolean {
+  if (!configPath || !existsSync(configPath)) return false
+  try {
+    const existing = readFileSync(configPath, 'utf8')
+    const lines = existing.split(/\r?\n/)
+    const startIdx = lines.findIndex(line => /^\[Power\]\s*$/i.test(line.trim()))
+    if (startIdx < 0) return false
+    let endIdx = lines.length
+    for (let i = startIdx + 1; i < lines.length; i++) {
+      if (/^\s*\[[^\]]+\]\s*$/.test(lines[i])) {
+        endIdx = i
+        break
+      }
+    }
+    const section = lines.slice(startIdx, endIdx).join('\n')
+    return /LogLevel\s*=\s*1\b/i.test(section)
+      && /FilePrinting\s*=\s*true\b/i.test(section)
+      && /Verbose\s*=\s*true\b/i.test(section)
+  } catch {
+    return false
+  }
+}
+
 /** Ensure `[Power]` with FilePrinting=true and Verbose=true is enabled in Hearthstone's log.config. */
 export function ensureHearthstoneLogConfig(
   configPath = hearthstoneLogConfigPath(),
@@ -138,17 +162,32 @@ export function ensureHearthstoneClientConfig(
   }
 }
 
+const REGISTRY_CACHE_MS = 30_000
+let cachedRegDir: string | undefined
+let cachedRegAt = -Infinity
+
 function queryWindowsHearthstoneDir(): string | undefined {
   if (process.platform !== 'win32') return undefined
+  const now = Date.now()
+  if (now - cachedRegAt < REGISTRY_CACHE_MS) return cachedRegDir
+  cachedRegAt = now
+  cachedRegDir = undefined
   for (const key of [
     'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Hearthstone',
     'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Hearthstone',
   ]) {
     try {
-      const out = execFileSync('reg', ['query', key, '/v', 'InstallLocation'], { encoding: 'utf8', timeout: 2000 })
+      const out = execFileSync('reg', ['query', key, '/v', 'InstallLocation'], {
+        encoding: 'utf8',
+        timeout: 2000,
+        windowsHide: true,
+      })
       const match = /InstallLocation\s+REG_\w+\s+(.+)/i.exec(out)
       const dir = match?.[1]?.trim()
-      if (dir && existsSync(dir)) return dir
+      if (dir && existsSync(dir)) {
+        cachedRegDir = dir
+        return dir
+      }
     } catch {
       // Registry key absent on this system.
     }
@@ -165,7 +204,9 @@ export function findHearthstoneLogsDir(
 ): string | undefined {
   const candidates: string[] = []
   if (customDir) {
-    candidates.push(customDir, join(customDir, 'Logs'))
+    // Check <customDir>/Logs first so passing a Hearthstone install folder resolves its Logs/ subfolder,
+    // while passing the Logs/ folder directly still resolves itself cleanly.
+    candidates.push(join(customDir, 'Logs'), customDir)
   }
   if (platform === 'win32') {
     const regDir = queryWindowsHearthstoneDir()
@@ -343,13 +384,14 @@ export function watchPowerLog(options: PowerLogWatchOptions) {
   let remainder = ''
   let decoder = new StringDecoder('utf8')
   let truncated = false
+  let staleNotified = false
   let lastStatus: string | undefined
   let emitTimer: ReturnType<typeof setTimeout> | undefined
   let pollTimer: ReturnType<typeof setInterval> | undefined
 
   const autoConfigure = options.autoConfigure === true
   const resolvedConfigPath = options.configPath ?? hearthstoneLogConfigPath()
-  let resolvedLogsDir = options.logsDir ?? findHearthstoneLogsDir()
+  let resolvedLogsDir = findHearthstoneLogsDir(process.platform, process.env, homedir(), options.logsDir)
   const resolvedClientConfigPath = options.clientConfigPath ?? hearthstoneClientConfigPath(resolvedLogsDir)
   const configResult = autoConfigure
     ? ensureHearthstoneLogConfig(resolvedConfigPath)
@@ -370,13 +412,20 @@ export function watchPowerLog(options: PowerLogWatchOptions) {
     options.status(message)
   }
 
+  function notifyTruncated() {
+    const msg = truncatedMessage()
+    report(msg)
+    if (!staleNotified) {
+      staleNotified = true
+      options.stale?.(msg)
+    }
+  }
+
   function flushSnapshot(initial = false) {
     if (closed || !options.allowed()) return
     if (!parser.consumeDirty()) return
-    if (initial && truncated) {
-      const msg = truncatedMessage()
-      report(msg)
-      options.stale?.(msg)
+    if (truncated) {
+      notifyTruncated()
       return
     }
     const frame: SourceFrame = {
@@ -444,6 +493,7 @@ export function watchPowerLog(options: PowerLogWatchOptions) {
         remainder = ''
         decoder = new StringDecoder('utf8')
         truncated = false
+        staleNotified = false
         parser.reset()
       }
       if (initial) {
@@ -468,9 +518,7 @@ export function watchPowerLog(options: PowerLogWatchOptions) {
             offset = stats.size
             remainder = ''
             decoder = new StringDecoder('utf8')
-            const msg = truncatedMessage()
-            report(msg)
-            options.stale?.(msg)
+            notifyTruncated()
             return
           }
           const createOffset = findLastCreateGameOffset(fd, stats.size)
@@ -485,7 +533,7 @@ export function watchPowerLog(options: PowerLogWatchOptions) {
           decoder = new StringDecoder('utf8')
           streamForward(fd, stats.size)
           flushSnapshot(true)
-          if (truncated) report(truncatedMessage())
+          if (truncated) notifyTruncated()
         } else {
           offset = 0
         }
@@ -494,7 +542,14 @@ export function watchPowerLog(options: PowerLogWatchOptions) {
       if (stats.size <= offset) return
       fd = openSync(file, 'r')
       const changed = streamForward(fd, stats.size)
-      if (truncated) report(truncatedMessage())
+      if (truncated) {
+        if (emitTimer) {
+          clearTimeout(emitTimer)
+          emitTimer = undefined
+        }
+        notifyTruncated()
+        return
+      }
       if (changed) scheduleFlush()
     } catch {
       // Transient file lock or rotation; retry on next poll tick.
@@ -506,7 +561,7 @@ export function watchPowerLog(options: PowerLogWatchOptions) {
   function poll() {
     if (closed || !options.allowed()) return
     if (!resolvedLogsDir || !existsSync(resolvedLogsDir)) {
-      resolvedLogsDir = options.logsDir ?? findHearthstoneLogsDir()
+      resolvedLogsDir = findHearthstoneLogsDir(process.platform, process.env, homedir(), options.logsDir)
     }
     if (!resolvedLogsDir) {
       report('Hearthstone Logs folder not found yet. Start Hearthstone or switch to Watch window.')
@@ -516,8 +571,10 @@ export function watchPowerLog(options: PowerLogWatchOptions) {
     if (!latest) {
       if (configResult.changed) {
         report('Enabled Hearthstone Power.log — restart Hearthstone once so it starts writing Power.log.')
+      } else if (!autoConfigure && !isHearthstonePowerLogEnabled(resolvedConfigPath)) {
+        report('Hearthstone Power.log is not enabled in log.config. Enable "Configure Hearthstone log files automatically" in connector settings (then restart Hearthstone), or add [Power] FilePrinting=true & Verbose=true to log.config.')
       } else if (findLatestHearthstoneSessionDir(resolvedLogsDir)) {
-        report('Connected to Hearthstone — start a Battlegrounds match.')
+        report('Hearthstone is running — start a Battlegrounds match to begin reading Power.log.')
       } else {
         report('Waiting for Hearthstone to write Power.log (start or restart Hearthstone).')
       }
@@ -529,6 +586,7 @@ export function watchPowerLog(options: PowerLogWatchOptions) {
       remainder = ''
       decoder = new StringDecoder('utf8')
       truncated = false
+      staleNotified = false
       parser.reset()
       const priorStatus = lastStatus
       readDelta(latest, true)

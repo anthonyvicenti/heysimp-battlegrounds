@@ -38,6 +38,7 @@ const PLAYER_NAME = /^PlayerID=(\d+),\s*PlayerName=(.+)$/
 const FULL_ENTITY_CREATING = /^FULL_ENTITY - Creating ID=(\d+) CardID=([^\s]*)/
 const FULL_ENTITY_UPDATING = /^FULL_ENTITY - Updating (.+?) CardID=([^\s]*)/
 const SHOW_ENTITY = /^SHOW_ENTITY - Updating Entity=(.+?) CardID=([^\s]*)/
+const CHANGE_ENTITY = /^CHANGE_ENTITY - Updating Entity=(.+?) CardID=([^\s]*)/
 const HIDE_ENTITY = /^HIDE_ENTITY - Entity=(.+?) tag=(\w+) value=(.+)$/
 const TAG_CHANGE = /^TAG_CHANGE Entity=(.+?) tag=(\w+) value=(.+)$/
 const TAG_LINE = /^tag=(\w+) value=(.+)$/
@@ -398,6 +399,21 @@ export class BattlegroundsPowerLogParser {
       return false
     }
 
+    const ceEntity = CHANGE_ENTITY.exec(body)
+    if (ceEntity) {
+      const ref = parseEntityRef(ceEntity[1])
+      if (ref.id != null) {
+        const nextCardId = ceEntity[2] || ref.cardId || ''
+        const entity = this.ensureEntity(ref.id, nextCardId, ref.name ?? '')
+        if (nextCardId && !ref.name) entity.entityName = ''
+        this.currentEntityId = ref.id
+        this.dirty = true
+        return true
+      }
+      this.currentEntityId = undefined
+      return false
+    }
+
     const he = HIDE_ENTITY.exec(body)
     if (he) {
       this.currentEntityId = undefined
@@ -588,19 +604,19 @@ export class BattlegroundsPowerLogParser {
     const players = rivalHeroes.length > 0 ? Math.min(8, rivalHeroes.length + (heroHp != null && heroHp > 0 ? 1 : 0)) : null
 
     const rows: Record<string, readonly (string | null)[]> = {}
-    if (warbandEntities.length > 0) {
+    if (phase === 'recruit' || phase === 'combat' || warbandEntities.length > 0) {
       rows.warband = warbandEntities.slice(0, 7).map(e => cleanSlot(formatMinionEntity(e)))
     }
-    if (phase === 'recruit' && shopEntities.length > 0) {
+    if (phase === 'recruit') {
       rows.shop = shopEntities.slice(0, 7).map(e => cleanSlot(formatSpellOrHandEntity(e)))
     }
-    if (phase === 'combat' && opponentEntities.length > 0) {
+    if (phase === 'combat') {
       rows.opponent = opponentEntities.slice(0, 7).map(e => cleanSlot(formatMinionEntity(e)))
     }
-    if ((phase === 'recruit' || phase === 'choice') && handEntities.length > 0) {
+    if (phase === 'recruit' || phase === 'choice') {
       rows.hand = handEntities.slice(0, 10).map(e => cleanSlot(formatSpellOrHandEntity(e)))
     }
-    if (phase === 'choice' && choiceEntities.length > 0) {
+    if (phase === 'choice') {
       rows.choices = choiceEntities.slice(0, 6).map(e => cleanSlot(formatSpellOrHandEntity(e)))
     }
     if ((phase === 'recruit' || phase === 'choice') && rivalHeroes.length > 0) {

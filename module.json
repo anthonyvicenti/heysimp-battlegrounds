@@ -3,11 +3,11 @@
   "version": 2,
   "publisherId": "heysimp.official",
   "moduleId": "battlegrounds",
-  "edition": "2.0.0",
+  "edition": "2.1.0",
   "hostVersions": [
     2
   ],
-  "minAppVersion": "0.5.26",
+  "minAppVersion": "0.5.27",
   "capabilities": [
     "activity"
   ],
@@ -38,6 +38,12 @@
           "label": "Configure Hearthstone log files automatically",
           "description": "Opt-in: adds [Power] logging to log.config and sets FileSizeLimit.Int=-1 in client.config (restart Hearthstone once). Off by default.",
           "default": false
+        },
+        {
+          "id": "logsDir",
+          "type": "path",
+          "label": "Hearthstone Logs folder (optional)",
+          "description": "Leave empty for automatic detection, or enter a custom Hearthstone install or Logs folder."
         }
       ],
       "fields": {
@@ -48,62 +54,85 @@
             "combat",
             "choice",
             "end"
-          ]
+          ],
+          "label": "Phase",
+          "hudPriority": 1
         },
         "players": {
           "type": "integer",
           "min": 1,
-          "max": 8
+          "max": 8,
+          "label": "Players",
+          "hudPriority": 8
         },
         "hp": {
           "type": "integer",
           "min": 0,
-          "max": 9999
+          "max": 9999,
+          "label": "HP",
+          "hudPriority": 6
         },
         "armor": {
           "type": "integer",
           "min": 0,
-          "max": 9999
+          "max": 9999,
+          "label": "Armor",
+          "hudPriority": 7
         },
         "opponentHp": {
           "type": "integer",
           "min": 0,
-          "max": 9999
+          "max": 9999,
+          "label": "Enemy HP",
+          "hudPriority": 9
         },
         "gold": {
           "type": "integer",
           "min": 0,
-          "max": 999
+          "max": 999,
+          "label": "Gold",
+          "hudPriority": 3
         },
         "tier": {
           "type": "integer",
           "min": 1,
-          "max": 7
+          "max": 7,
+          "label": "Tier",
+          "hudPriority": 4
         },
         "levelCost": {
           "type": "integer",
           "min": 0,
-          "max": 99
+          "max": 99,
+          "label": "Level",
+          "hudPriority": 5
         },
         "refreshCost": {
           "type": "integer",
           "min": 0,
-          "max": 99
+          "max": 99,
+          "label": "Refresh",
+          "hudPriority": 10
         },
         "buyCost": {
           "type": "integer",
           "min": 0,
-          "max": 99
+          "max": 99,
+          "label": "Buy"
         },
         "turn": {
           "type": "integer",
           "min": 1,
-          "max": 999
+          "max": 999,
+          "label": "Turn",
+          "hudPriority": 2
         },
         "secondsLeft": {
           "type": "integer",
           "min": 0,
-          "max": 999
+          "max": 999,
+          "label": "Clock",
+          "volatile": true
         },
         "strength": {
           "type": "choice",
@@ -111,7 +140,8 @@
             "strong",
             "even",
             "weak"
-          ]
+          ],
+          "label": "Strength"
         }
       },
       "rows": [
@@ -153,6 +183,11 @@
     ],
     "proactive": "rules",
     "sessionMinutes": 120,
+    "replyTimeoutMs": 25000,
+    "roundEnd": {
+      "field": "phase",
+      "value": "end"
+    },
     "rules": [
       {
         "id": "recruit-turn-start",
@@ -237,7 +272,7 @@
             "value": 4
           }
         ],
-        "frequency": "oncePerRun",
+        "frequency": "oncePerMatch",
         "ttlMs": 12000,
         "sampleLine": "Turn 2 on 4 gold — standard curve is upgrading to Tavern Tier 2."
       },
@@ -255,7 +290,7 @@
             "value": 4
           }
         ],
-        "frequency": "oncePerRun",
+        "frequency": "oncePerMatch",
         "ttlMs": 8000,
         "sampleLine": "Tavern Tier 5! Time to hunt for our endgame win condition."
       },
@@ -273,7 +308,7 @@
             "value": 15
           }
         ],
-        "frequency": "oncePerRun",
+        "frequency": "oncePerMatch",
         "ttlMs": 8000,
         "sampleLine": "Health just dipped below 15 — time to stabilize the board!"
       },
@@ -296,7 +331,7 @@
             "value": 0
           }
         ],
-        "frequency": "oncePerRun",
+        "frequency": "oncePerMatch",
         "ttlMs": 8000,
         "sampleLine": "Top four locked in — positive rating secured!"
       },
@@ -314,7 +349,7 @@
             "value": 1
           }
         ],
-        "frequency": "oncePerRun",
+        "frequency": "oncePerMatch",
         "ttlMs": 8000,
         "sampleLine": "You made the final two on one health!"
       },
@@ -331,7 +366,7 @@
             "value": "end"
           }
         ],
-        "frequency": "oncePerRun",
+        "frequency": "oncePerMatch",
         "ttlMs": 10000,
         "sampleLine": "Match wrapped up — nice run! Ask if you want to review a key turn."
       }
@@ -732,6 +767,97 @@
             "tier": 5,
             "gold": 0,
             "hp": 18,
+            "players": 1
+          },
+          "expect": [
+            "match-finished"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Second match re-arms oncePerMatch rules inside one session",
+      "steps": [
+        {
+          "atMs": 0,
+          "facts": {
+            "phase": "recruit",
+            "turn": 1,
+            "tier": 1,
+            "gold": 3,
+            "levelCost": 5,
+            "hp": 30,
+            "players": 8
+          },
+          "expect": []
+        },
+        {
+          "atMs": 5000,
+          "facts": {
+            "phase": "recruit",
+            "turn": 2,
+            "tier": 1,
+            "gold": 4,
+            "levelCost": 4,
+            "hp": 30,
+            "players": 8
+          },
+          "expect": [
+            "recruit-turn-start",
+            "turn-two-upgrade"
+          ]
+        },
+        {
+          "atMs": 12000,
+          "facts": {
+            "phase": "end",
+            "turn": 10,
+            "tier": 5,
+            "gold": 0,
+            "hp": 0,
+            "players": 4
+          },
+          "expect": [
+            "match-finished"
+          ]
+        },
+        {
+          "atMs": 20000,
+          "facts": {
+            "phase": "recruit",
+            "turn": 1,
+            "tier": 1,
+            "gold": 3,
+            "levelCost": 5,
+            "hp": 30,
+            "players": 8
+          },
+          "expect": []
+        },
+        {
+          "atMs": 26000,
+          "facts": {
+            "phase": "recruit",
+            "turn": 2,
+            "tier": 1,
+            "gold": 4,
+            "levelCost": 4,
+            "hp": 30,
+            "players": 8
+          },
+          "expect": [
+            "recruit-turn-start",
+            "turn-two-upgrade"
+          ]
+        },
+        {
+          "atMs": 32000,
+          "facts": {
+            "phase": "end",
+            "turn": 11,
+            "tier": 5,
+            "gold": 0,
+            "hp": 12,
             "players": 1
           },
           "expect": [

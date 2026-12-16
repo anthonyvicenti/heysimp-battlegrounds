@@ -3717,6 +3717,30 @@ function cardSet(rows) {
   return "standard";
 }
 
+// src/notes.ts
+function cardNotesForRows(rows) {
+  const version = cardSet(rows);
+  const seen = /* @__PURE__ */ new Set();
+  const notes = [];
+  for (const key2 of ["choices", "shop", "warband", "hand", "opponent"]) {
+    for (const slot of rows[key2] ?? []) {
+      if (!slot) continue;
+      const isGolden = /^Golden\s+/i.test(slot) || /\[[^\]]*\bgolden\b[^\]]*\]/i.test(slot);
+      const baseName = slot.replace(/^Golden\s+/i, "").replace(/\s+\d+\/\d+.*$/, "").replace(/\s*\[[^\]]*\]$/, "").trim();
+      if (!baseName) continue;
+      const dedupeKey = `${isGolden ? "golden:" : ""}${baseName.toLowerCase()}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      const card = isGolden ? lookupCard(`Golden ${baseName}`, version) ?? lookupCard(baseName, version) : lookupCard(baseName, version);
+      if (card?.effect) {
+        notes.push(`${card.golden ? `Golden ${card.name}` : card.name}: ${card.effect}`);
+      }
+      if (notes.length >= 12) return notes;
+    }
+  }
+  return notes;
+}
+
 // src/powerLogWatcher.ts
 var import_node_child_process = require("node:child_process");
 var import_node_fs = require("node:fs");
@@ -3742,6 +3766,7 @@ var PLAYER_NAME = /^PlayerID=(\d+),\s*PlayerName=(.+)$/;
 var FULL_ENTITY_CREATING = /^FULL_ENTITY - Creating ID=(\d+) CardID=([^\s]*)/;
 var FULL_ENTITY_UPDATING = /^FULL_ENTITY - Updating (.+?) CardID=([^\s]*)/;
 var SHOW_ENTITY = /^SHOW_ENTITY - Updating Entity=(.+?) CardID=([^\s]*)/;
+var CHANGE_ENTITY = /^CHANGE_ENTITY - Updating Entity=(.+?) CardID=([^\s]*)/;
 var HIDE_ENTITY = /^HIDE_ENTITY - Entity=(.+?) tag=(\w+) value=(.+)$/;
 var TAG_CHANGE = /^TAG_CHANGE Entity=(.+?) tag=(\w+) value=(.+)$/;
 var TAG_LINE = /^tag=(\w+) value=(.+)$/;
@@ -4056,6 +4081,20 @@ var BattlegroundsPowerLogParser = class {
       this.currentEntityId = void 0;
       return false;
     }
+    const ceEntity = CHANGE_ENTITY.exec(body);
+    if (ceEntity) {
+      const ref = parseEntityRef(ceEntity[1]);
+      if (ref.id != null) {
+        const nextCardId = ceEntity[2] || ref.cardId || "";
+        const entity = this.ensureEntity(ref.id, nextCardId, ref.name ?? "");
+        if (nextCardId && !ref.name) entity.entityName = "";
+        this.currentEntityId = ref.id;
+        this.dirty = true;
+        return true;
+      }
+      this.currentEntityId = void 0;
+      return false;
+    }
     const he = HIDE_ENTITY.exec(body);
     if (he) {
       this.currentEntityId = void 0;
@@ -4210,19 +4249,19 @@ var BattlegroundsPowerLogParser = class {
     rivalHeroes.sort((a, b) => (intTag(a, "PLAYER_LEADERBOARD_PLACE") ?? 9) - (intTag(b, "PLAYER_LEADERBOARD_PLACE") ?? 9));
     const players = rivalHeroes.length > 0 ? Math.min(8, rivalHeroes.length + (heroHp != null && heroHp > 0 ? 1 : 0)) : null;
     const rows = {};
-    if (warbandEntities.length > 0) {
+    if (phase === "recruit" || phase === "combat" || warbandEntities.length > 0) {
       rows.warband = warbandEntities.slice(0, 7).map((e) => cleanSlot(formatMinionEntity(e)));
     }
-    if (phase === "recruit" && shopEntities.length > 0) {
+    if (phase === "recruit") {
       rows.shop = shopEntities.slice(0, 7).map((e) => cleanSlot(formatSpellOrHandEntity(e)));
     }
-    if (phase === "combat" && opponentEntities.length > 0) {
+    if (phase === "combat") {
       rows.opponent = opponentEntities.slice(0, 7).map((e) => cleanSlot(formatMinionEntity(e)));
     }
-    if ((phase === "recruit" || phase === "choice") && handEntities.length > 0) {
+    if (phase === "recruit" || phase === "choice") {
       rows.hand = handEntities.slice(0, 10).map((e) => cleanSlot(formatSpellOrHandEntity(e)));
     }
-    if (phase === "choice" && choiceEntities.length > 0) {
+    if (phase === "choice") {
       rows.choices = choiceEntities.slice(0, 6).map((e) => cleanSlot(formatSpellOrHandEntity(e)));
     }
     if ((phase === "recruit" || phase === "choice") && rivalHeroes.length > 0) {
@@ -4285,6 +4324,26 @@ function hearthstoneLogConfigPath(platform = process.platform, env = process.env
     return (0, import_node_path.join)(home, "Library", "Preferences", "Blizzard", "Hearthstone", "log.config");
   }
   return void 0;
+}
+function isHearthstonePowerLogEnabled(configPath = hearthstoneLogConfigPath()) {
+  if (!configPath || !(0, import_node_fs.existsSync)(configPath)) return false;
+  try {
+    const existing = (0, import_node_fs.readFileSync)(configPath, "utf8");
+    const lines = existing.split(/\r?\n/);
+    const startIdx = lines.findIndex((line) => /^\[Power\]\s*$/i.test(line.trim()));
+    if (startIdx < 0) return false;
+    let endIdx = lines.length;
+    for (let i = startIdx + 1; i < lines.length; i++) {
+      if (/^\s*\[[^\]]+\]\s*$/.test(lines[i])) {
+        endIdx = i;
+        break;
+      }
+    }
+    const section = lines.slice(startIdx, endIdx).join("\n");
+    return /LogLevel\s*=\s*1\b/i.test(section) && /FilePrinting\s*=\s*true\b/i.test(section) && /Verbose\s*=\s*true\b/i.test(section);
+  } catch {
+    return false;
+  }
 }
 function ensureHearthstoneLogConfig(configPath = hearthstoneLogConfigPath()) {
   if (!configPath) return { enabled: false, changed: false };
@@ -4369,17 +4428,31 @@ function ensureHearthstoneClientConfig(configPath) {
     return { path: configPath, enabled: false, changed: false };
   }
 }
+var REGISTRY_CACHE_MS = 3e4;
+var cachedRegDir;
+var cachedRegAt = -Infinity;
 function queryWindowsHearthstoneDir() {
   if (process.platform !== "win32") return void 0;
+  const now = Date.now();
+  if (now - cachedRegAt < REGISTRY_CACHE_MS) return cachedRegDir;
+  cachedRegAt = now;
+  cachedRegDir = void 0;
   for (const key2 of [
     "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Hearthstone",
     "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Hearthstone"
   ]) {
     try {
-      const out = (0, import_node_child_process.execFileSync)("reg", ["query", key2, "/v", "InstallLocation"], { encoding: "utf8", timeout: 2e3 });
+      const out = (0, import_node_child_process.execFileSync)("reg", ["query", key2, "/v", "InstallLocation"], {
+        encoding: "utf8",
+        timeout: 2e3,
+        windowsHide: true
+      });
       const match = /InstallLocation\s+REG_\w+\s+(.+)/i.exec(out);
       const dir = match?.[1]?.trim();
-      if (dir && (0, import_node_fs.existsSync)(dir)) return dir;
+      if (dir && (0, import_node_fs.existsSync)(dir)) {
+        cachedRegDir = dir;
+        return dir;
+      }
     } catch {
     }
   }
@@ -4388,7 +4461,7 @@ function queryWindowsHearthstoneDir() {
 function findHearthstoneLogsDir(platform = process.platform, env = process.env, home = (0, import_node_os.homedir)(), customDir) {
   const candidates = [];
   if (customDir) {
-    candidates.push(customDir, (0, import_node_path.join)(customDir, "Logs"));
+    candidates.push((0, import_node_path.join)(customDir, "Logs"), customDir);
   }
   if (platform === "win32") {
     const regDir = queryWindowsHearthstoneDir();
@@ -4527,12 +4600,13 @@ function watchPowerLog(options) {
   let remainder = "";
   let decoder = new import_node_string_decoder.StringDecoder("utf8");
   let truncated = false;
+  let staleNotified = false;
   let lastStatus;
   let emitTimer;
   let pollTimer;
   const autoConfigure = options.autoConfigure === true;
   const resolvedConfigPath = options.configPath ?? hearthstoneLogConfigPath();
-  let resolvedLogsDir = options.logsDir ?? findHearthstoneLogsDir();
+  let resolvedLogsDir = findHearthstoneLogsDir(process.platform, process.env, (0, import_node_os.homedir)(), options.logsDir);
   const resolvedClientConfigPath = options.clientConfigPath ?? hearthstoneClientConfigPath(resolvedLogsDir);
   const configResult = autoConfigure ? ensureHearthstoneLogConfig(resolvedConfigPath) : { path: resolvedConfigPath, enabled: false, changed: false };
   const clientConfigResult = autoConfigure ? ensureHearthstoneClientConfig(resolvedClientConfigPath) : { path: resolvedClientConfigPath, enabled: false, changed: false };
@@ -4544,13 +4618,19 @@ function watchPowerLog(options) {
     lastStatus = message;
     options.status(message);
   }
+  function notifyTruncated() {
+    const msg = truncatedMessage();
+    report(msg);
+    if (!staleNotified) {
+      staleNotified = true;
+      options.stale?.(msg);
+    }
+  }
   function flushSnapshot(initial = false) {
     if (closed || !options.allowed()) return;
     if (!parser.consumeDirty()) return;
-    if (initial && truncated) {
-      const msg = truncatedMessage();
-      report(msg);
-      options.stale?.(msg);
+    if (truncated) {
+      notifyTruncated();
       return;
     }
     const frame = {
@@ -4612,6 +4692,7 @@ function watchPowerLog(options) {
         remainder = "";
         decoder = new import_node_string_decoder.StringDecoder("utf8");
         truncated = false;
+        staleNotified = false;
         parser.reset();
       }
       if (initial) {
@@ -4632,9 +4713,7 @@ function watchPowerLog(options) {
             offset = stats.size;
             remainder = "";
             decoder = new import_node_string_decoder.StringDecoder("utf8");
-            const msg = truncatedMessage();
-            report(msg);
-            options.stale?.(msg);
+            notifyTruncated();
             return;
           }
           const createOffset = findLastCreateGameOffset(fd, stats.size);
@@ -4649,7 +4728,7 @@ function watchPowerLog(options) {
           decoder = new import_node_string_decoder.StringDecoder("utf8");
           streamForward(fd, stats.size);
           flushSnapshot(true);
-          if (truncated) report(truncatedMessage());
+          if (truncated) notifyTruncated();
         } else {
           offset = 0;
         }
@@ -4658,7 +4737,14 @@ function watchPowerLog(options) {
       if (stats.size <= offset) return;
       fd = (0, import_node_fs.openSync)(file, "r");
       const changed = streamForward(fd, stats.size);
-      if (truncated) report(truncatedMessage());
+      if (truncated) {
+        if (emitTimer) {
+          clearTimeout(emitTimer);
+          emitTimer = void 0;
+        }
+        notifyTruncated();
+        return;
+      }
       if (changed) scheduleFlush();
     } catch {
     } finally {
@@ -4671,7 +4757,7 @@ function watchPowerLog(options) {
   function poll() {
     if (closed || !options.allowed()) return;
     if (!resolvedLogsDir || !(0, import_node_fs.existsSync)(resolvedLogsDir)) {
-      resolvedLogsDir = options.logsDir ?? findHearthstoneLogsDir();
+      resolvedLogsDir = findHearthstoneLogsDir(process.platform, process.env, (0, import_node_os.homedir)(), options.logsDir);
     }
     if (!resolvedLogsDir) {
       report("Hearthstone Logs folder not found yet. Start Hearthstone or switch to Watch window.");
@@ -4681,8 +4767,10 @@ function watchPowerLog(options) {
     if (!latest) {
       if (configResult.changed) {
         report("Enabled Hearthstone Power.log \u2014 restart Hearthstone once so it starts writing Power.log.");
+      } else if (!autoConfigure && !isHearthstonePowerLogEnabled(resolvedConfigPath)) {
+        report('Hearthstone Power.log is not enabled in log.config. Enable "Configure Hearthstone log files automatically" in connector settings (then restart Hearthstone), or add [Power] FilePrinting=true & Verbose=true to log.config.');
       } else if (findLatestHearthstoneSessionDir(resolvedLogsDir)) {
-        report("Connected to Hearthstone \u2014 start a Battlegrounds match.");
+        report("Hearthstone is running \u2014 start a Battlegrounds match to begin reading Power.log.");
       } else {
         report("Waiting for Hearthstone to write Power.log (start or restart Hearthstone).");
       }
@@ -4694,6 +4782,7 @@ function watchPowerLog(options) {
       remainder = "";
       decoder = new import_node_string_decoder.StringDecoder("utf8");
       truncated = false;
+      staleNotified = false;
       parser.reset();
       const priorStatus = lastStatus;
       readDelta(latest, true);
@@ -4723,29 +4812,12 @@ function watchPowerLog(options) {
 }
 
 // src/connector.ts
-function cardNotesForRows(rows) {
-  const version = cardSet(rows);
-  const seen = /* @__PURE__ */ new Set();
-  const notes = [];
-  for (const key2 of ["choices", "shop", "warband", "hand", "opponent"]) {
-    for (const slot of rows[key2] ?? []) {
-      if (!slot) continue;
-      const name = slot.replace(/^Golden\s+/i, "").replace(/\s+\d+\/\d+.*$/, "").replace(/\s*\[[^\]]*\]$/, "").trim();
-      if (!name || seen.has(name)) continue;
-      seen.add(name);
-      const card = lookupCard(name, version);
-      if (card?.effect) notes.push(`${card.name}: ${card.effect}`);
-      if (notes.length >= 12) return notes;
-    }
-  }
-  return notes;
-}
 runConnector({
   name: "Hearthstone \xB7 Game Log (Power.log)",
-  version: "2.0.0",
+  version: "2.1.0",
   start(ctx) {
     const config = ctx.config;
-    const logsDir = typeof config.logsDir === "string" ? config.logsDir : void 0;
+    const logsDir = typeof config.logsDir === "string" && config.logsDir.trim() ? config.logsDir.trim() : void 0;
     const configPath = typeof config.configPath === "string" ? config.configPath : void 0;
     const clientConfigPath = typeof config.clientConfigPath === "string" ? config.clientConfigPath : void 0;
     const pollMs = typeof config.pollMs === "number" && config.pollMs >= 20 ? config.pollMs : void 0;
